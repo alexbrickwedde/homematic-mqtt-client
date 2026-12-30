@@ -1,0 +1,8 @@
+{
+  "ccu": { "host": "192.168.1.10", "interfaces": ["BidCos-RF", "HmIP-RF"] },
+  "callback": { "host": "", "port": 9126 },
+  "mqtt": { "broker": "tcp://192.168.1.20:1883", "username": "", "password": "" },
+  "topic_prefix": "homematic",
+  "discovery_prefix": "homeassistant",
+  "read_only": false
+}

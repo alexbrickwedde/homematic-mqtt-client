@@ -1,2 +1,6 @@
 /*.tar.gz
-/*.img
+/dist/
+
+# configuration and data of the own installation
+/config.json
+/local/

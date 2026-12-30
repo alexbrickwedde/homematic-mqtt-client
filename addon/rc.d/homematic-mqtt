@@ -1,0 +1,64 @@
+#!/bin/sh
+# Service script of the Homematic MQTT add-on.
+
+ID=homematic-mqtt
+ADDON_DIR=/usr/local/addons/$ID
+CONFIG_DIR=/usr/local/etc/config/addons/$ID
+CONFIG=$CONFIG_DIR/config.json
+WWW_DIR=/usr/local/etc/config/addons/www/$ID
+MONIT_CFG=/usr/local/etc/monit-$ID.cfg
+PIDFILE=/var/run/$ID.pid
+
+# Prints the pid if it still belongs to our daemon.
+running() {
+  pid=$(cat $PIDFILE 2>/dev/null)
+  [ -n "$pid" ] && grep -q "$ADDON_DIR/$ID" "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
+}
+
+start() {
+  running >/dev/null && return 0
+  rm -f $PIDFILE
+  start-stop-daemon -S -q -b -m -p $PIDFILE -x $ADDON_DIR/$ID -- -config $CONFIG -syslog run
+}
+
+stop() {
+  pid=$(running) || { rm -f $PIDFILE; return 0; }
+  kill "$pid"
+  n=0
+  while [ -d "/proc/$pid" ] && [ $n -lt 15 ]; do
+    sleep 1
+    n=$((n + 1))
+  done
+  [ -d "/proc/$pid" ] && kill -9 "$pid"
+  rm -f $PIDFILE
+}
+
+uninstall() {
+  [ -x /usr/bin/monit ] && /usr/bin/monit unmonitor $ID
+  stop
+  # Let the devices disappear from Home Assistant.
+  [ -f $CONFIG ] && $ADDON_DIR/$ID -config $CONFIG purge
+  [ -x /bin/updateAddonConfig.tcl ] && /bin/updateAddonConfig.tcl -d $ID
+  rm -rf $ADDON_DIR $CONFIG_DIR $WWW_DIR
+  rm -f $MONIT_CFG /usr/local/etc/config/rc.d/$ID
+  [ -x /usr/bin/monit ] && /usr/bin/monit reload
+  return 0
+}
+
+case "$1" in
+  init) ;; # the interfaces are not up yet
+  ""|start) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  uninstall) uninstall ;;
+  info)
+    echo "Info: <b>Homematic MQTT</b><br>"
+    echo "Info: Verbindet Homematic per MQTT mit Home Assistant.<br>"
+    echo "Info: <a href='https://github.com/alexbrickwedde/homematic-mqtt-client' target='_blank'>GitHub</a>"
+    echo "Name: Homematic MQTT"
+    echo "Version: $(cat $ADDON_DIR/VERSION 2>/dev/null)"
+    echo "Operations: uninstall restart"
+    echo "Config-Url: /addons/$ID/config.cgi"
+    ;;
+  *) echo "usage: $0 {start|stop|restart|uninstall|info}" >&2; exit 1 ;;
+esac

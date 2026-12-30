@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homematic MQTT</title>
+<style>
+body{font:15px/1.5 Arial,Helvetica,sans-serif;color:#222;background:#f3f4f5;margin:0;padding:24px 16px}
+main{max-width:620px;margin:0 auto;background:#fff;border:1px solid #d5d8db;border-radius:6px;padding:20px 24px}
+h1{font-size:21px;margin:0 0 4px} .muted{color:#5c6268;font-size:13px}
+fieldset{border:0;border-top:1px solid #e1e3e5;margin:18px 0 0;padding:14px 0 0} legend{font-weight:bold;padding-right:10px}
+label{display:block;margin:10px 0 2px} label.check{margin:6px 0}
+input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:8px;border:1px solid #9aa0a6;border-radius:4px;font:inherit}
+button{margin-top:20px;padding:9px 20px;font:inherit;color:#fff;background:#1f5f99;border:0;border-radius:4px;cursor:pointer}
+input:focus-visible,button:focus-visible{outline:2px solid #1f5f99;outline-offset:2px}
+.msg{padding:9px 12px;border-radius:4px;margin:14px 0 0} .ok{background:#e2f3e5} .err{background:#fbe3e1} .warn{background:#fff2d0}
+</style>
+</head>
+<body><main>
+<h1>Homematic MQTT</h1>
+<div class="muted">Version {{.Version}}</div>
+{{if not .Authenticated}}
+<p class="msg err">Keine gültige Anmeldung. Bitte diese Seite aus der WebUI öffnen: Einstellungen » Systemsteuerung » Zusatzsoftware.</p>
+{{else}}
+{{with .OK}}<p class="msg ok" role="status">{{.}}</p>{{end}}
+{{with .Err}}<p class="msg err" role="alert">{{.}}</p>{{end}}
+{{range .Warnings}}<p class="msg warn" role="alert">{{.}}</p>{{end}}
+{{if .NotYetSaved}}<p class="msg warn">Noch nicht eingerichtet. Der Dienst startet, sobald ein Broker gespeichert ist.</p>{{end}}
+<form method="post" action="config.cgi" autocomplete="off">
+<input type="hidden" name="sid" value="{{.SID}}">
+<fieldset><legend>MQTT-Broker</legend>
+<label for="broker">Adresse</label>
+<input type="text" id="broker" name="broker" value="{{.C.MQTT.Broker}}" placeholder="192.168.1.20 oder ssl://broker:8883" required>
+<label for="username">Benutzer (optional)</label>
+<input type="text" id="username" name="username" value="{{.C.MQTT.Username}}">
+<label for="password">Passwort {{if .HasPassword}}(gespeichert, leer lassen zum Behalten){{else}}(optional){{end}}</label>
+<input type="password" id="password" name="password" autocomplete="new-password">
+{{if .HasPassword}}<label class="check"><input type="checkbox" name="no_password" value="1"> Gespeichertes Passwort löschen</label>{{end}}
+</fieldset>
+<fieldset><legend>Topics</legend>
+<label for="topic_prefix">Präfix für Werte und Befehle</label>
+<input type="text" id="topic_prefix" name="topic_prefix" value="{{.C.TopicPrefix}}" required>
+<label for="discovery_prefix">Discovery-Präfix von Home Assistant</label>
+<input type="text" id="discovery_prefix" name="discovery_prefix" value="{{.C.DiscoveryPrefix}}" required>
+<div class="muted">Home Assistant sucht normalerweise unter „homeassistant“.</div>
+</fieldset>
+<fieldset><legend>Geräte</legend>
+{{range .Interfaces}}<label class="check"><input type="checkbox" name="interface" value="{{.ID}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+{{end}}</fieldset>
+<fieldset><legend>Schutz</legend>
+<label class="check"><input type="checkbox" name="read_only" value="1"{{if .C.ReadOnly}} checked{{end}}> Nur lesen: Befehle aus Home Assistant nicht ausführen</label>
+</fieldset>
+<button type="submit">Speichern und neu starten</button>
+</form>
+{{end}}
+</main></body></html>

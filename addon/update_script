@@ -1,0 +1,58 @@
+#!/bin/sh
+# Installs or updates the add-on. Called by the CCU in the unpacked archive
+# with the platform as $1. Exit code 0: done, 10: reboot required.
+
+ID=homematic-mqtt
+NAME="Homematic MQTT"
+ADDON_DIR=/usr/local/addons/$ID
+CONFIG_DIR=/usr/local/etc/config/addons/$ID
+WWW_DIR=/usr/local/etc/config/addons/www/$ID
+RCD_DIR=/usr/local/etc/config/rc.d
+
+case "$1" in
+  HM-RASPBERRYMATIC|HM-OPENCCU|CCU3) mount /usr/local 2>/dev/null ;;
+  *) echo "$NAME needs a CCU3, RaspberryMatic or OpenCCU"; exit 1 ;;
+esac
+
+case "$(uname -m)" in
+  aarch64|arm64) ARCH=arm64 ;;
+  armv7*|armv8*) ARCH=arm ;;
+  x86_64|amd64)  ARCH=amd64 ;;
+  *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
+esac
+
+[ -x $RCD_DIR/$ID ] && $RCD_DIR/$ID stop
+
+set -e
+mkdir -p $ADDON_DIR $CONFIG_DIR $WWW_DIR $RCD_DIR
+chmod 700 $CONFIG_DIR
+
+# Replace the binary by renaming, an old process may still use it.
+cp bin/$ID.$ARCH $ADDON_DIR/$ID.new
+chmod 755 $ADDON_DIR/$ID.new
+mv -f $ADDON_DIR/$ID.new $ADDON_DIR/$ID
+cp VERSION $ADDON_DIR/VERSION
+rm -rf $ADDON_DIR/licenses
+cp -R licenses $ADDON_DIR/licenses
+cp www/* $WWW_DIR/
+chmod 755 $WWW_DIR/config.cgi
+cp etc/monit-$ID.cfg /usr/local/etc/monit-$ID.cfg
+cp rc.d/$ID $RCD_DIR/$ID
+chmod 755 $RCD_DIR/$ID
+set +e
+
+# Button in the control panel of the WebUI
+if [ -x /bin/updateAddonConfig.tcl ]; then
+  /bin/updateAddonConfig.tcl -a $ID -name "$NAME" -url /addons/$ID/config.cgi \
+    -de "Verbindet Homematic per MQTT mit Home Assistant." \
+    -en "Connects Homematic to Home Assistant via MQTT."
+fi
+sync
+
+case "$1" in
+  HM-RASPBERRYMATIC|HM-OPENCCU)
+    $RCD_DIR/$ID start
+    [ -x /usr/bin/monit ] && /usr/bin/monit reload
+    exit 0 ;;
+esac
+exit 10 # the CCU3 installs add-ons while booting
