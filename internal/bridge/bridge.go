@@ -28,7 +28,7 @@ type entry struct {
 	ch  *ccu.Channel
 }
 
-type command struct{ topic, payload string }
+type message struct{ topic, payload string }
 
 // Bridge is the running service.
 type Bridge struct {
@@ -37,14 +37,16 @@ type Bridge struct {
 	topics  ha.Topics
 	ccu     *ccu.Client
 	mqtt    mqtt.Client
-	cmds    chan command
+	cmds    chan message
 	refresh chan struct{}
 
 	mu       sync.Mutex
 	channels map[string]entry
-	configs  map[string]string // current discovery messages
-	states   map[string]string // last retained states
-	seen     map[string]bool   // own discovery topics found on the broker
+	configs  map[string]string    // current discovery messages
+	states   map[string]string    // last retained states
+	seen     map[string]bool      // own discovery topics found on the broker
+	eventAt  map[string]time.Time // last event of a state topic
+	loadedAt time.Time            // last time all values were loaded
 }
 
 // New creates a bridge without connecting.
@@ -55,8 +57,9 @@ func New(cfg *config.Config, version string) (*Bridge, error) {
 	}
 	return &Bridge{cfg: cfg, version: version, ccu: c,
 		topics: ha.Topics{Prefix: cfg.TopicPrefix, Discovery: cfg.DiscoveryPrefix},
-		cmds:   make(chan command, 256), refresh: make(chan struct{}, 1),
-		channels: map[string]entry{}, configs: map[string]string{}, states: map[string]string{}, seen: map[string]bool{}}, nil
+		cmds:   make(chan message, 256), refresh: make(chan struct{}, 1),
+		channels: map[string]entry{}, configs: map[string]string{}, states: map[string]string{}, seen: map[string]bool{},
+		eventAt: map[string]time.Time{}}, nil
 }
 
 func (b *Bridge) options(clientID string) (*mqtt.ClientOptions, error) {
@@ -84,6 +87,7 @@ func (b *Bridge) publish(topic, payload string, retain bool) {
 func (b *Bridge) state(topic, payload string) {
 	b.mu.Lock()
 	b.states[topic] = payload
+	b.eventAt[topic] = time.Now()
 	b.mu.Unlock()
 	b.publish(topic, payload, true)
 }
@@ -104,7 +108,7 @@ func (b *Bridge) onConnect(c mqtt.Client) {
 			return
 		}
 		select {
-		case b.cmds <- command{m.Topic(), string(m.Payload())}:
+		case b.cmds <- message{m.Topic(), string(m.Payload())}:
 		default:
 			slog.Error("command queue full", "topic", m.Topic())
 		}
@@ -206,11 +210,7 @@ func (b *Bridge) loadValues(ctx context.Context) error {
 		}
 	}
 	for _, v := range values {
-		e, ok := b.channels[v.Channel]
-		if !ok || ccu.IsVirtualRemote(e.dev.Type) {
-			continue
-		}
-		if p, ok := e.ch.Params[v.Param]; ok && p.Readable() && p.Type != "ACTION" {
+		if _, p, ok := b.cached(v); ok {
 			b.states[b.topics.State(v.Channel, v.Param)] = ccu.Format(v.Param, p, v.Raw)
 		}
 	}
@@ -219,8 +219,19 @@ func (b *Bridge) loadValues(ctx context.Context) error {
 			b.states[t] = s
 		}
 	}
+	b.loadedAt = time.Now()
 	b.mu.Unlock()
 	return nil
+}
+
+// cached returns the datapoint of a value read from ReGa if it has a state topic. b.mu must be held.
+func (b *Bridge) cached(v ccu.Value) (entry, ccu.Param, bool) {
+	e, ok := b.channels[v.Channel]
+	if !ok || ccu.IsVirtualRemote(e.dev.Type) {
+		return entry{}, ccu.Param{}, false
+	}
+	p, ok := e.ch.Params[v.Param]
+	return e, p, ok && p.Readable() && p.Type != "ACTION"
 }
 
 // cover returns the combined state of a blind. b.mu must be held.
@@ -266,7 +277,7 @@ type write struct {
 }
 
 // resolve validates a command and translates it to one datapoint write.
-func (b *Bridge) resolve(c command) (*write, error) {
+func (b *Bridge) resolve(c message) (*write, error) {
 	f := strings.Split(strings.TrimPrefix(c.topic, b.topics.Prefix+"/set/"), "/")
 	if len(f) != 3 {
 		return nil, errors.New("topic must be set/<device>/<channel>/<datapoint>")
@@ -305,7 +316,7 @@ func (b *Bridge) resolve(c command) (*write, error) {
 	return &write{e.dev.Interface, e.ch.Address, param, v}, nil
 }
 
-func (b *Bridge) execute(ctx context.Context, c command) {
+func (b *Bridge) execute(ctx context.Context, c message) {
 	w, err := b.resolve(c)
 	if err != nil {
 		slog.Warn("command rejected", "topic", c.topic, "payload", c.payload, "err", err)
@@ -437,12 +448,24 @@ func (b *Bridge) Run(ctx context.Context) error {
 
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
+	snapshots := make(chan snapshot, 1)
+	check := time.NewTimer(checkEvery)
+	defer check.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case e := <-l.Events:
 			b.event(e)
+		case <-check.C:
+			if loaded {
+				go b.readSnapshot(ctx, snapshots)
+			} else {
+				check.Reset(checkEvery)
+			}
+		case s := <-snapshots:
+			b.reconcile(s, l.Events)
+			check.Reset(nextCheck(s.took))
 		case <-b.refresh:
 			if loaded {
 				b.publishAll()

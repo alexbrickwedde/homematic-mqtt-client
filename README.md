@@ -55,6 +55,11 @@ Beispiel: `homematic/set/ABC1234567/1/LEVEL` mit `0.5` dimmt auf 50 %. Jalousien
 zusätzlich `OPEN`, `CLOSE` und `STOP` unter `COVER` an. Befehle mit Retain-Flag und
 Schreibzugriffe auf den Wartungskanal 0 werden ignoriert.
 
+Geht eine Meldung der CCU verloren, wäre der Wert auf dem Broker bis zur nächsten Meldung
+falsch. Deshalb vergleicht der Dienst die Werte etwa jede Minute mit denen, die in der CCU
+gespeichert sind, und sendet nur Abweichungen. Das verursacht keinen Funkverkehr. Jede
+Korrektur steht als `missed event, state corrected` im Protokoll.
+
 ## Betrieb ohne Add-on
 
 Der Dienst läuft auch auf einem anderen Rechner, wenn die CCU ihn über den Callback-Port

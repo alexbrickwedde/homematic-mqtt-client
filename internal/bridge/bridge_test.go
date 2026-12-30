@@ -44,7 +44,7 @@ func TestResolve(t *testing.T) {
 		{"HM-LC-Sw1-Pl", "99/STATE", "true", "", nil},
 		{"HM-LC-Sw1-Pl", "STATE", "true", "", nil},
 	} {
-		w, err := b.resolve(command{"hm/set/" + addr[c.dev] + "/" + c.rest, c.payload})
+		w, err := b.resolve(message{"hm/set/" + addr[c.dev] + "/" + c.rest, c.payload})
 		if c.value == nil {
 			if err == nil {
 				t.Errorf("%s %s %q accepted: %+v", c.dev, c.rest, c.payload, w)
