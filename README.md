@@ -21,13 +21,14 @@ CCU ab. Neue Gerätetypen funktionieren daher, sobald die CCU sie kennt.
 | Fenster-, Bewegungs- und Präsenzmelder | `binary_sensor` |
 | Taster und Fernbedienungen | `event` |
 | Messwerte | `sensor` |
+| Systemvariablen | Gerät `SYS`, siehe unten |
 | Unbekannte Datenpunkte | passend zum Datentyp, einstellbare sind zunächst deaktiviert |
 
 Noch nicht umgesetzt:
 
 - Thermostate erscheinen als einzelne Werte, nicht als `climate`.
 - Die Lamellen von Jalousien lassen sich nicht über das `cover` verstellen.
-- Systemvariablen, Programme und CUxD-Geräte werden nicht übertragen.
+- Programme und CUxD-Geräte werden nicht übertragen.
 
 ## Installation
 
@@ -49,6 +50,8 @@ Bei der Deinstallation werden auch die Einstellungen und die Einträge auf dem B
 | `homematic/status/<Gerät>/<Kanal>/<Datenpunkt>` | aktueller Wert (retained) |
 | `homematic/status/<Gerät>/<Kanal>/event` | Tastendruck, z. B. `{"event_type":"press_short"}` |
 | `homematic/set/<Gerät>/<Kanal>/<Datenpunkt>` | Befehl |
+| `homematic/status/SYS/<Name>` | Wert einer Systemvariablen (retained) |
+| `homematic/set/SYS/<Name>` | Systemvariable setzen |
 | `homeassistant/device/hm_<Gerät>/config` | Discovery |
 
 Beispiel: `homematic/set/ABC1234567/1/LEVEL` mit `0.5` dimmt auf 50 %. Jalousien nehmen
@@ -59,6 +62,28 @@ Geht eine Meldung der CCU verloren, wäre der Wert auf dem Broker bis zur nächs
 falsch. Deshalb vergleicht der Dienst die Werte etwa jede Minute mit denen, die in der CCU
 gespeichert sind, und sendet nur Abweichungen. Das verursacht keinen Funkverkehr. Jede
 Korrektur steht als `missed event, state corrected` im Protokoll.
+
+## Systemvariablen
+
+Alle Systemvariablen erscheinen als ein Gerät mit dem Namen `SYS`:
+
+| Systemvariable | Home Assistant |
+|---|---|
+| Logikwert | `switch` |
+| Werteliste | `select` |
+| Zahl | `number` |
+| Zeichenkette | `text` |
+| Alarm | `binary_sensor`, nur lesbar |
+| Intern, z. B. Anzahl der Servicemeldungen | nur lesbar, zunächst deaktiviert |
+
+Im Topic steht der Name der Variablen. Umlaute werden umschrieben, alle anderen Zeichen außer
+Buchstaben, Ziffern, `_` und `-` werden zu `_`. Ist ein Name schon vergeben, wird die ID
+angehängt.
+
+Die CCU meldet Änderungen an Systemvariablen nicht. Der Dienst fragt sie deshalb alle 10 Sekunden
+ab (bei einer langsamen CCU seltener) und nach jedem Befehl sofort. Er sendet nur Änderungen. Neue,
+umbenannte und gelöschte Variablen werden dabei erkannt. Setzen löst auf der CCU dieselben
+Programme aus wie in der WebUI.
 
 ## Programm für die Tasten
 

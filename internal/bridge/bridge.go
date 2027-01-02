@@ -39,6 +39,7 @@ type Bridge struct {
 	mqtt    mqtt.Client
 	cmds    chan message
 	refresh chan struct{}
+	sysPoll chan struct{}
 
 	mu       sync.Mutex
 	channels map[string]entry
@@ -48,6 +49,8 @@ type Bridge struct {
 	eventAt  map[string]time.Time // last event of a state topic
 	loadedAt time.Time            // last time all values were loaded
 	keys     []string             // datapoints of all keys
+	sysVars  map[string]*ccu.SysVar
+	sysGone  map[string]string // platforms of deleted system variables
 }
 
 // New creates a bridge without connecting.
@@ -58,9 +61,9 @@ func New(cfg *config.Config, version string) (*Bridge, error) {
 	}
 	return &Bridge{cfg: cfg, version: version, ccu: c,
 		topics: ha.Topics{Prefix: cfg.TopicPrefix, Discovery: cfg.DiscoveryPrefix},
-		cmds:   make(chan message, 256), refresh: make(chan struct{}, 1),
+		cmds:   make(chan message, 256), refresh: make(chan struct{}, 1), sysPoll: make(chan struct{}, 1),
 		channels: map[string]entry{}, configs: map[string]string{}, states: map[string]string{}, seen: map[string]bool{},
-		eventAt: map[string]time.Time{}}, nil
+		eventAt: map[string]time.Time{}, sysGone: map[string]string{}}, nil
 }
 
 func (b *Bridge) options(clientID string) (*mqtt.ClientOptions, error) {
@@ -144,10 +147,13 @@ func (b *Bridge) own(topic string, payload []byte) bool {
 func (b *Bridge) removeStale() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.configs) == 0 {
+	if len(b.channels) == 0 {
 		return // devices not loaded yet
 	}
 	for t := range b.seen {
+		if t == b.topics.Config(ha.SysDevice) && b.sysVars == nil {
+			continue // not read yet
+		}
 		if _, ok := b.configs[t]; !ok {
 			slog.Info("removing stale device", "topic", t)
 			b.publish(t, "", true)
@@ -188,6 +194,10 @@ func (b *Bridge) load(ctx context.Context, l *ccu.Listener) error {
 		}
 	}
 	b.mu.Lock()
+	sys := b.topics.Config(ha.SysDevice)
+	if p, ok := b.configs[sys]; ok {
+		configs[sys] = p
+	}
 	b.channels, b.configs, b.keys = channels, configs, ccu.Keys(devices)
 	b.mu.Unlock()
 	l.SetDevices(devices)
@@ -318,6 +328,10 @@ func (b *Bridge) resolve(c message) (*write, error) {
 }
 
 func (b *Bridge) execute(ctx context.Context, c message) {
+	if key, ok := strings.CutPrefix(c.topic, b.topics.SysSet("")); ok {
+		b.setSysVar(ctx, key, c.payload)
+		return
+	}
 	w, err := b.resolve(c)
 	if err != nil {
 		slog.Warn("command rejected", "topic", c.topic, "payload", c.payload, "err", err)
@@ -479,6 +493,10 @@ func (b *Bridge) Run(ctx context.Context) error {
 		slog.Warn("read-only mode, no program for the keys: the CCU may not receive all key presses")
 	}
 	keysBusy, keysAgain := false, false
+	sysVars := make(chan sysSnapshot, 1)
+	sys := time.NewTimer(0)
+	defer sys.Stop()
+	sysBusy, sysAgain := false, false
 	check := time.NewTimer(checkEvery)
 	defer check.Stop()
 	for {
@@ -496,6 +514,25 @@ func (b *Bridge) Run(ctx context.Context) error {
 		case s := <-snapshots:
 			b.reconcile(s, l.Events)
 			check.Reset(nextCheck(s.took))
+		case <-sys.C:
+			if !loaded {
+				sys.Reset(sysEvery)
+				break
+			}
+			sysBusy = true
+			go func() { sysVars <- b.readSysVars(ctx) }()
+		case s := <-sysVars:
+			b.updateSysVars(s)
+			next := max(sysEvery, checkLoad*s.took)
+			if sysAgain {
+				next = 0
+			}
+			sysBusy, sysAgain = false, false
+			sys.Reset(next)
+		case <-b.sysPoll:
+			if sysAgain = sysBusy; !sysBusy {
+				sys.Reset(0)
+			}
 		case <-b.refresh:
 			if loaded {
 				b.publishAll()
