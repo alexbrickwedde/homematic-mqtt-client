@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -30,7 +31,7 @@ const usage = `usage: homematic-mqtt [-config file] [-syslog] <command>
   snapshot <file>  save all device descriptions of the CCU (read-only)
   anonymize <in> <out>  strip names and serial numbers from a snapshot
   plan <file>      print the discovery messages for a snapshot, offline
-  purge            delete all retained messages of this configuration
+  purge            delete all retained messages and the program for the keys
   version          print the version
 `
 
@@ -121,7 +122,10 @@ func run(path string, args []string) error {
 	if cmd == "purge" {
 		n, err := b.Purge()
 		fmt.Printf("%d retained messages deleted\n", n)
-		return err
+		if cfg.ReadOnly {
+			return err
+		}
+		return errors.Join(err, b.DeleteKeyProgram(ctx))
 	}
 	return b.Run(ctx)
 }

@@ -47,6 +47,7 @@ type Bridge struct {
 	seen     map[string]bool      // own discovery topics found on the broker
 	eventAt  map[string]time.Time // last event of a state topic
 	loadedAt time.Time            // last time all values were loaded
+	keys     []string             // datapoints of all keys
 }
 
 // New creates a bridge without connecting.
@@ -187,7 +188,7 @@ func (b *Bridge) load(ctx context.Context, l *ccu.Listener) error {
 		}
 	}
 	b.mu.Lock()
-	b.channels, b.configs = channels, configs
+	b.channels, b.configs, b.keys = channels, configs, ccu.Keys(devices)
 	b.mu.Unlock()
 	l.SetDevices(devices)
 	slog.Info("devices loaded", "devices", len(devices), "channels", len(channels), "discovery", len(configs))
@@ -347,7 +348,27 @@ func (b *Bridge) callbackHost() (string, error) {
 	return c.LocalAddr().(*net.UDPAddr).IP.String(), nil
 }
 
+// syncKeys makes the CCU receive all key presses and returns when to check again.
+func (b *Bridge) syncKeys(ctx context.Context) time.Duration {
+	b.mu.Lock()
+	keys := b.keys
+	b.mu.Unlock()
+	name := ccu.KeyProgramName(b.cfg.MQTT.ClientID)
+	added, removed, err := b.ccu.SyncKeyProgram(ctx, name, keys)
+	if err != nil {
+		slog.Warn("updating the program for the keys failed", "program", name, "err", err)
+		return keysRetry
+	}
+	if added > 0 || removed > 0 {
+		slog.Info("program for the keys updated", "program", name, "added", added, "removed", removed)
+	}
+	return keysEvery
+}
+
 const (
+	keysEvery = time.Hour // somebody may have changed the program
+	keysRetry = 5 * time.Minute
+
 	pingAfter   = time.Minute
 	resubscribe = 3 * time.Minute
 )
@@ -449,6 +470,15 @@ func (b *Bridge) Run(ctx context.Context) error {
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
 	snapshots := make(chan snapshot, 1)
+	// Writing to ReGa may take a while, so the events must not wait for it.
+	keysDone := make(chan time.Duration, 1)
+	keys := time.NewTimer(0)
+	defer keys.Stop()
+	if b.cfg.ReadOnly {
+		keys.Stop()
+		slog.Warn("read-only mode, no program for the keys: the CCU may not receive all key presses")
+	}
+	keysBusy, keysAgain := false, false
 	check := time.NewTimer(checkEvery)
 	defer check.Stop()
 	for {
@@ -473,6 +503,22 @@ func (b *Bridge) Run(ctx context.Context) error {
 		case <-l.Changed:
 			slog.Info("device list changed")
 			sync(true)
+			if keysAgain = keysBusy; !keysBusy && !b.cfg.ReadOnly {
+				keys.Reset(0)
+			}
+		case <-keys.C:
+			if !loaded {
+				keys.Reset(time.Minute)
+				break
+			}
+			keysBusy = true
+			go func() { keysDone <- b.syncKeys(ctx) }()
+		case next := <-keysDone:
+			if keysAgain {
+				next = 0
+			}
+			keysBusy, keysAgain = false, false
+			keys.Reset(next)
 		case <-tick.C:
 			lost := !loaded
 			for _, i := range b.cfg.CCU.Interfaces {
@@ -508,6 +554,11 @@ func (b *Bridge) Check() error {
 	t.Wait()
 	c.Disconnect(100)
 	return t.Error()
+}
+
+// DeleteKeyProgram removes the program for the keys from the CCU.
+func (b *Bridge) DeleteKeyProgram(ctx context.Context) error {
+	return b.ccu.DeleteKeyProgram(ctx, ccu.KeyProgramName(b.cfg.MQTT.ClientID))
 }
 
 // Purge deletes all retained messages of this configuration from the broker.

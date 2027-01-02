@@ -60,6 +60,21 @@ falsch. Deshalb vergleicht der Dienst die Werte etwa jede Minute mit denen, die 
 gespeichert sind, und sendet nur Abweichungen. Das verursacht keinen Funkverkehr. Jede
 Korrektur steht als `missed event, state corrected` im Protokoll.
 
+## Programm für die Tasten
+
+Die CCU empfängt `PRESS_SHORT` und `PRESS_LONG` nur von Tasten, die in einem Programm oder
+einer Verknüpfung verwendet werden. Deshalb legt der Dienst auf der CCU das Programm
+`homematic-mqtt-client Tasten` an (der vordere Teil ist die `client_id`). Es enthält alle
+Tasten der gewählten Schnittstellen und führt nichts aus. Der Dienst ergänzt neue Tasten,
+entfernt gelöschte und legt das Programm wieder an, wenn es fehlt oder inaktiv ist. Andere
+Programme ändert er nicht.
+
+- Mit **Nur lesen** wird das Programm nicht angelegt oder geändert.
+- Die CCU überträgt die Änderung an die Geräte. Bei batteriebetriebenen Geräten kann dafür
+  „Konfigurationsdaten stehen zur Übertragung an“ erscheinen, bis eine Taste gedrückt oder der
+  Anlernmodus gestartet wird.
+- Bei der Deinstallation und mit `purge` wird es gelöscht, außer mit **Nur lesen**.
+
 ## Betrieb ohne Add-on
 
 Der Dienst läuft auch auf einem anderen Rechner, wenn die CCU ihn über den Callback-Port
@@ -71,7 +86,7 @@ go run ./cmd/homematic-mqtt run
 ```
 
 Weitere Befehle: `snapshot` und `plan` zeigen, was für die eigenen Geräte angelegt würde,
-`purge` löscht alle eigenen Einträge vom Broker.
+`purge` löscht alle eigenen Einträge vom Broker und das Programm für die Tasten.
 
 Das Protokoll steht auf der CCU im Systemprotokoll unter `homematic-mqtt`.
 
